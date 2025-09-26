@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import * as z from 'zod';
@@ -15,10 +15,11 @@ import { uploadFileAndExtractContent, validateFile } from '@/lib/fileUpload';
 
 // Form validation schema
 const jobApplicationSchema = z.object({
-  resume: z.instanceof(File, { message: 'Please upload your resume' })
-    .refine((file) => file.size <= 10 * 1024 * 1024, 'File size must be less than 10MB')
+  resume: z.any()
+    .refine((file) => file instanceof File, 'Please upload your resume')
+    .refine((file) => file && file.size <= 10 * 1024 * 1024, 'File size must be less than 10MB')
     .refine(
-      (file) => [
+      (file) => file && [
         'application/pdf', 
         'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
         'application/msword',
@@ -40,13 +41,15 @@ interface JobApplicationFormProps {
   onSubmit: (data: JobApplicationFormData) => Promise<void>;
 }
 
-export default function JobApplicationForm({ onSubmit }: JobApplicationFormProps) {
+// Client-only form component to prevent hydration issues
+function ClientJobApplicationForm({ onSubmit }: JobApplicationFormProps) {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitProgress, setSubmitProgress] = useState(0);
   const [isSubmitted, setIsSubmitted] = useState(false);
   const [isProcessingFile, setIsProcessingFile] = useState(false);
   const [extractedContent, setExtractedContent] = useState<string | null>(null);
   const [fileProcessingError, setFileProcessingError] = useState<string | null>(null);
+  const [isDragOver, setIsDragOver] = useState(false);
 
   const {
     register,
@@ -70,12 +73,15 @@ export default function JobApplicationForm({ onSubmit }: JobApplicationFormProps
       return;
     }
 
+    // Reset states
     setIsProcessingFile(true);
     setFileProcessingError(null);
     setExtractedContent(null);
 
     try {
+      console.log('Starting file processing for:', file.name);
       const result = await uploadFileAndExtractContent(file);
+      console.log('File processing result:', result);
       
       if (result.success && result.content) {
         setExtractedContent(result.content);
@@ -88,14 +94,44 @@ export default function JobApplicationForm({ onSubmit }: JobApplicationFormProps
           description: result.error || 'Please try again.',
         });
       }
-    } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : 'Unknown error';
+    } catch (err) {
+      console.error('File processing error:', err);
+      const errorMessage = err instanceof Error ? err.message : 'Unknown error';
       setFileProcessingError(errorMessage);
       toast.error('File processing failed', {
         description: errorMessage,
       });
     } finally {
+      console.log('File processing completed, setting isProcessingFile to false');
       setIsProcessingFile(false);
+    }
+  };
+
+  const handleDragOver = (e: React.DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!isProcessingFile) {
+      setIsDragOver(true);
+    }
+  };
+
+  const handleDragLeave = (e: React.DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDragOver(false);
+  };
+
+  const handleDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDragOver(false);
+
+    if (isProcessingFile) return;
+
+    const files = Array.from(e.dataTransfer.files);
+    if (files.length > 0) {
+      const file = files[0];
+      handleFileChange(file);
     }
   };
 
@@ -204,51 +240,73 @@ export default function JobApplicationForm({ onSubmit }: JobApplicationFormProps
                 className="hidden"
                 disabled={isProcessingFile}
               />
-              <label
-                htmlFor="resume"
-                className={`flex flex-col items-center justify-center w-full h-32 border-2 border-dashed rounded-lg transition-colors ${
-                  isProcessingFile 
-                    ? 'border-blue-300 bg-blue-50 cursor-not-allowed' 
-                    : 'border-gray-300 bg-gray-50 hover:bg-gray-100 cursor-pointer'
+              <div
+                onDragOver={handleDragOver}
+                onDragLeave={handleDragLeave}
+                onDrop={handleDrop}
+                className={`relative transition-all duration-200 ${
+                  isDragOver && !isProcessingFile
+                    ? 'scale-105 shadow-lg'
+                    : ''
                 }`}
               >
-                {isProcessingFile ? (
-                  <div className="flex flex-col items-center">
-                    <Loader2 className="w-8 h-8 text-blue-600 mb-2 animate-spin" />
-                    <p className="text-sm font-medium text-gray-900">Processing file...</p>
-                    <p className="text-xs text-gray-500">Extracting content</p>
-                  </div>
-                ) : watchedResume ? (
-                  <div className="flex flex-col items-center">
-                    {extractedContent ? (
-                      <FileCheck className="w-8 h-8 text-green-600 mb-2" />
-                    ) : fileProcessingError ? (
-                      <AlertCircle className="w-8 h-8 text-red-600 mb-2" />
-                    ) : (
-                      <FileText className="w-8 h-8 text-blue-600 mb-2" />
-                    )}
-                    <p className="text-sm font-medium text-gray-900">{watchedResume.name}</p>
-                    <p className="text-xs text-gray-500">
-                      {(watchedResume.size / 1024 / 1024).toFixed(2)} MB
-                    </p>
-                    {extractedContent && (
-                      <p className="text-xs text-green-600 mt-1">✓ Content extracted</p>
-                    )}
-                    {fileProcessingError && (
-                      <p className="text-xs text-red-600 mt-1">✗ Processing failed</p>
-                    )}
-                  </div>
-                ) : (
-                  <div className="flex flex-col items-center">
-                    <Upload className="w-8 h-8 text-gray-400 mb-2" />
-                    <p className="text-sm font-medium text-gray-900">Click to upload resume</p>
-                    <p className="text-xs text-gray-500">PDF, DOCX, DOC, or TXT (max 10MB)</p>
-                  </div>
-                )}
-              </label>
+                <label
+                  htmlFor="resume"
+                  className={`flex flex-col items-center justify-center w-full h-32 border-2 border-dashed rounded-lg transition-all duration-200 ${
+                    isProcessingFile 
+                      ? 'border-blue-300 bg-blue-50 cursor-not-allowed' 
+                      : isDragOver
+                      ? 'border-blue-500 bg-blue-100 cursor-pointer shadow-md'
+                      : 'border-gray-300 bg-gray-50 hover:bg-gray-100 cursor-pointer hover:border-gray-400'
+                  }`}
+                >
+                  {isProcessingFile ? (
+                    <div className="flex flex-col items-center">
+                      <Loader2 className="w-8 h-8 text-blue-600 mb-2 animate-spin" />
+                      <p className="text-sm font-medium text-gray-900">Processing file...</p>
+                      <p className="text-xs text-gray-500">Extracting content</p>
+                    </div>
+                  ) : isDragOver ? (
+                    <div className="flex flex-col items-center">
+                      <Upload className="w-8 h-8 text-blue-600 mb-2" />
+                      <p className="text-sm font-medium text-blue-900">Drop your file here</p>
+                      <p className="text-xs text-blue-600">Release to upload</p>
+                    </div>
+                  ) : watchedResume ? (
+                    <div className="flex flex-col items-center">
+                      {extractedContent ? (
+                        <FileCheck className="w-8 h-8 text-green-600 mb-2" />
+                      ) : fileProcessingError ? (
+                        <AlertCircle className="w-8 h-8 text-red-600 mb-2" />
+                      ) : (
+                        <FileText className="w-8 h-8 text-blue-600 mb-2" />
+                      )}
+                      <p className="text-sm font-medium text-gray-900">{watchedResume?.name || 'Unknown file'}</p>
+                      <p className="text-xs text-gray-500">
+                        {watchedResume?.size ? (watchedResume.size / 1024 / 1024).toFixed(2) : '0'} MB
+                      </p>
+                      {extractedContent && (
+                        <p className="text-xs text-green-600 mt-1">✓ Content extracted</p>
+                      )}
+                      {fileProcessingError && (
+                        <p className="text-xs text-red-600 mt-1">✗ Processing failed</p>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="flex flex-col items-center">
+                      <Upload className="w-8 h-8 text-gray-400 mb-2" />
+                      <p className="text-sm font-medium text-gray-900">
+                        Drag & drop your resume here or{' '}
+                        <span className="text-blue-600 underline">click to browse</span>
+                      </p>
+                      <p className="text-xs text-gray-500">PDF, DOCX, DOC, or TXT (max 10MB)</p>
+                    </div>
+                  )}
+                </label>
+              </div>
             </div>
             {errors.resume && (
-              <p className="text-sm text-red-600">{errors.resume.message}</p>
+              <p className="text-sm text-red-600">{String(errors.resume.message || 'Invalid file')}</p>
             )}
             {fileProcessingError && (
               <p className="text-sm text-red-600">{fileProcessingError}</p>
@@ -264,12 +322,12 @@ export default function JobApplicationForm({ onSubmit }: JobApplicationFormProps
               </label>
               <div className="bg-gray-50 border border-gray-200 rounded-lg p-4 max-h-40 overflow-y-auto">
                 <p className="text-sm text-gray-700 whitespace-pre-wrap">
-                  {extractedContent.length > 500 
-                    ? `${extractedContent.substring(0, 500)}...` 
-                    : extractedContent
+                  {String(extractedContent).length > 500 
+                    ? `${String(extractedContent).substring(0, 500)}...` 
+                    : String(extractedContent)
                   }
                 </p>
-                {extractedContent.length > 500 && (
+                {String(extractedContent).length > 500 && (
                   <p className="text-xs text-gray-500 mt-2">
                     Showing first 500 characters. Full content will be used for processing.
                   </p>
@@ -292,7 +350,7 @@ export default function JobApplicationForm({ onSubmit }: JobApplicationFormProps
               className="w-full"
             />
             {errors.jobUrl && (
-              <p className="text-sm text-red-600">{errors.jobUrl.message}</p>
+              <p className="text-sm text-red-600">{String(errors.jobUrl.message || 'Invalid URL')}</p>
             )}
           </div>
 
@@ -309,7 +367,7 @@ export default function JobApplicationForm({ onSubmit }: JobApplicationFormProps
               className="w-full min-h-[120px]"
             />
             {errors.additionalComments && (
-              <p className="text-sm text-red-600">{errors.additionalComments.message}</p>
+              <p className="text-sm text-red-600">{String(errors.additionalComments.message || 'Invalid comments')}</p>
             )}
           </div>
 
@@ -348,4 +406,27 @@ export default function JobApplicationForm({ onSubmit }: JobApplicationFormProps
       </CardContent>
     </Card>
   );
+}
+
+// Main component with hydration protection
+export default function JobApplicationForm({ onSubmit }: JobApplicationFormProps) {
+  const [isMounted, setIsMounted] = useState(false);
+
+  useEffect(() => {
+    setIsMounted(true);
+  }, []);
+
+  if (!isMounted) {
+    return (
+      <Card className="w-full max-w-2xl mx-auto">
+        <CardContent className="pt-6">
+          <div className="flex items-center justify-center h-32">
+            <Loader2 className="w-8 h-8 animate-spin text-gray-400" />
+          </div>
+        </CardContent>
+      </Card>
+    );
+  }
+
+  return <ClientJobApplicationForm onSubmit={onSubmit} />;
 }

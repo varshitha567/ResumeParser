@@ -5,10 +5,14 @@ import { existsSync } from 'fs';
 
 export async function POST(request: NextRequest) {
   try {
+    console.log('Upload API called');
     const formData = await request.formData();
     const file = formData.get('file') as File;
 
+    console.log('File received:', file ? { name: file.name, size: file.size, type: file.type } : 'No file');
+
     if (!file) {
+      console.log('No file provided');
       return NextResponse.json(
         { error: 'No file provided' },
         { status: 400 }
@@ -52,9 +56,12 @@ export async function POST(request: NextRequest) {
     const filePath = join(uploadsDir, fileName);
 
     // Convert file to buffer and save
+    console.log('Saving file to:', filePath);
     const bytes = await file.arrayBuffer();
     const buffer = Buffer.from(bytes);
     await writeFile(filePath, buffer);
+
+    console.log('File saved successfully');
 
     // Return the file path for the external API
     return NextResponse.json({

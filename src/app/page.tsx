@@ -1,11 +1,12 @@
 'use client';
 
-import { useState } from 'react';
 import JobApplicationForm from '@/components/JobApplicationForm';
+import { ErrorBoundary } from '@/components/ErrorBoundary';
+import { Card, CardContent } from '@/components/ui/card';
 import { Sparkles, Brain, Zap, Shield } from 'lucide-react';
 
 // API function to submit application
-const submitApplication = async (data: any) => {
+const submitApplication = async (data: { resume: File; jobUrl: string; additionalComments: string; extractedContent?: string }) => {
   const formData = new FormData();
   formData.append('resume', data.resume);
   formData.append('jobUrl', data.jobUrl);
@@ -30,17 +31,13 @@ const submitApplication = async (data: any) => {
 };
 
 export default function Home() {
-  const [isLoading, setIsLoading] = useState(false);
 
-  const handleSubmit = async (data: any) => {
-    setIsLoading(true);
+  const handleSubmit = async (data: { resume: File; jobUrl: string; additionalComments: string; extractedContent?: string }) => {
     try {
       await submitApplication(data);
     } catch (error) {
       console.error('Submission error:', error);
       throw error;
-    } finally {
-      setIsLoading(false);
     }
   };
 
@@ -105,7 +102,24 @@ export default function Home() {
         </div>
 
         {/* Application Form */}
-        <JobApplicationForm onSubmit={handleSubmit} />
+        <ErrorBoundary fallback={
+          <Card className="w-full max-w-2xl mx-auto">
+            <CardContent className="pt-6">
+              <div className="text-center">
+                <h3 className="text-lg font-semibold text-red-800 mb-2">Form Error</h3>
+                <p className="text-red-600 mb-4">There was an error loading the form. Please refresh the page.</p>
+                <button 
+                  onClick={() => window.location.reload()} 
+                  className="px-4 py-2 bg-blue-600 text-white rounded hover:bg-blue-700"
+                >
+                  Refresh Page
+                </button>
+              </div>
+            </CardContent>
+          </Card>
+        }>
+          <JobApplicationForm onSubmit={handleSubmit} />
+        </ErrorBoundary>
 
         {/* Footer */}
         <footer className="mt-16 text-center">
